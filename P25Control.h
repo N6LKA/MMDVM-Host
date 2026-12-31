@@ -113,6 +113,7 @@ private:
 
 	void createRFHeader();
 
+	void setNetEncryption();
 	void createNetHeader();
 	void createNetLDU1();
 	void createNetLDU2();
