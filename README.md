@@ -149,8 +149,9 @@ On **each** Pi, pick a talkgroup that is not already listed, and add the *other*
 
 ```bash
 rpi-rw
-grep -E '^1[[:space:]]' /usr/local/etc/P25Hosts.txt /usr/local/etc/P25HostsLocal.txt    # should print nothing
-echo "1    OTHER_PI_ADDRESS    42010" | sudo tee -a /usr/local/etc/P25HostsLocal.txt
+sudo grep -E '^1[[:space:]]' /usr/local/etc/P25Hosts.txt /root/P25Hosts.txt    # should print nothing
+printf '\n1\tOTHER_PI_ADDRESS\t42010\n' | sudo tee -a /root/P25Hosts.txt
+sudo /usr/local/sbin/HostFilesUpdate.sh    # copies it to the file the gateway reads
 sudo cp -p /etc/p25gateway /etc/p25gateway.bak
 sudo sed -i 's/^Static=.*/Static=1/' /etc/p25gateway
 sudo sed -i 's/^ReloadTime=.*/ReloadTime=0/' /etc/p25gateway
@@ -158,6 +159,8 @@ sudo systemctl restart p25gateway
 grep -E '^(Static|ReloadTime)=' /etc/p25gateway
 rpi-ro
 ```
+
+**Put the entry in `/root/P25Hosts.txt`**, not `/usr/local/etc/P25HostsLocal.txt`. Pi-Star's host file update overwrites the second with the contents of the first, so an entry added there directly disappears and the link stops working.
 
 **Why `ReloadTime=0`:** with the periodic host list reload on, the link was seen to stop passing traffic just after a reload, until the gateway was restarted. Turning it off avoids the reload. The catch is that the host list is then only re-read when the gateway restarts.
 
