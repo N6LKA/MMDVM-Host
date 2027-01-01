@@ -1051,6 +1051,28 @@ void CP25Control::setNetEncryption()
 	m_netData.setKId((m_netLDU2[127U] << 8) + m_netLDU2[128U]);
 }
 
+// The MI advances 64 steps of the P25 LFSR (x^64 + x^62 + x^46 + x^38 + x^27 + x^15 + 1)
+// each superframe. Run it backwards to get the MI of the previous superframe.
+static void previousMI(unsigned char* mi)
+{
+	unsigned long long lfsr = 0U;
+	for (unsigned int i = 0U; i < 8U; i++)
+		lfsr = (lfsr << 8) | mi[i];
+
+	for (unsigned int i = 0U; i < 64U; i++) {
+		unsigned long long fb  = lfsr & 1U;
+		unsigned long long old = lfsr >> 1;
+		unsigned long long msb = (fb ^ (old >> 61) ^ (old >> 45) ^ (old >> 37) ^ (old >> 26) ^ (old >> 14)) & 1U;
+		lfsr = old | (msb << 63);
+	}
+
+	for (int i = 7; i >= 0; i--) {
+		mi[i] = lfsr & 0xFFU;
+		lfsr >>= 8;
+	}
+	mi[8U] = 0x00U;
+}
+
 void CP25Control::createNetHeader()
 {
 	unsigned char  lcf = m_netLDU1[51U];
@@ -1060,6 +1082,14 @@ void CP25Control::createNetHeader()
 
 	m_netData.reset();
 	setNetEncryption();
+
+	// The first LDU2 carries the MI of the second superframe, the header needs the first
+	if (m_netData.getAlgId() != P25_ALGO_UNENCRYPT) {
+		unsigned char mi[P25_MI_LENGTH_BYTES];
+		m_netData.getMI(mi);
+		previousMI(mi);
+		m_netData.setMI(mi);
+	}
 	m_netData.setLCF(lcf);
 	m_netData.setMFId(mfId);
 	m_netData.setSrcId(srcId);
