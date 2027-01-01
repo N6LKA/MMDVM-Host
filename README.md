@@ -6,13 +6,24 @@ This is a fork of [M17-Project/MMDVMHost](https://github.com/M17-Project/MMDVMHo
 
 ## What This Fork Changes
 
-MMDVMHost's P25 AES handling had three issues that prevented encrypted audio from passing through a repeater correctly:
+MMDVMHost's P25 AES handling had several issues that prevented encrypted audio from passing through a repeater correctly. These affect audio repeated locally:
 
 1. **P25Data.cpp** — `decodeHeader()` and `decodeLDU2()`: Code to read AlgID, Message Indicator (MI), and Key ID (KID) from incoming frames was commented out. Without this, every transmission was treated as unencrypted (algId=0, MI=zeros, kId=0).
 
 2. **P25Control.cpp** — `m_audio.process()` (IMBE FEC): Forward error correction was applied to every audio frame, including encrypted ones. FEC corrupts AES ciphertext — encrypted IMBE frames must pass through untouched.
 
 3. **P25Control.cpp** — HDU/LDU1 sequencing: The AlgID decoded from the HDU (header) was cleared by `m_rfData.reset()` before the first LDU1 was processed, causing the first voice frame to always be treated as unencrypted.
+
+These affect audio arriving **from the network** (a reflector or a linked repeater), so every repeater that receives encrypted traffic needs them:
+
+4. **P25Control.cpp** — `createNetHeader()` and `createNetLDU2()`: The Algorithm ID, Key ID and MI were never copied into the transmitted frames, so radios treated encrypted audio as clear and played it as digital noise.
+
+5. **P25Control.cpp** — network header MI: The network protocol carries no header record, and the first LDU2 holds the MI of the *second* superframe. The first superframe's MI is recovered by running the P25 MI sequence one step backwards, which removes the short burst of noise at the start of each encrypted transmission.
+
+Also included:
+
+- **Talk permit requests**: the repeater answers a radio's Group Voice Channel request with a channel grant. Some radios expect a different reply and will not transmit without it. If a radio gives an error tone on PTT, turn off its talk permit tone option for that channel.
+- A fix for error handling on the transparent data port, taken from upstream.
 
 **Commits applied:**
 - `7e96eda` — P25Data.cpp: Uncomment algId/MI/kId decode blocks in `decodeHeader()` and `decodeLDU2()`
@@ -100,6 +111,57 @@ You should see mode lines such as `P25, Starting` and no serial port errors.
 > sudo systemctl start mmdvmhost.service
 > ```
 > This is a one-time issue. The log directory is a tmpfs that clears on every reboot — after a reboot the new binary creates the log file itself as the `mmdvm` user and there is no ownership conflict.
+
+---
+
+## Updating an Existing Installation
+
+Only changed files are recompiled, so do not run `make clean`.
+
+```bash
+rpi-rw
+cd ~/MMDVM-Host
+git pull
+make
+```
+
+If `make` finished without errors, back up the running binary under a new name and swap in the new one:
+
+```bash
+sudo cp -p /usr/local/bin/MMDVMHost /usr/local/bin/MMDVMHost.bak-$(date +%Y%m%d-%H%M)
+sudo systemctl stop mmdvmhost.timer mmdvmhost.service
+sudo cp ~/MMDVM-Host/MMDVMHost /usr/local/bin/MMDVMHost
+sudo git -C /usr/local/bin ls-files -v MMDVMHost    # should show S
+rpi-ro
+sudo systemctl start mmdvmhost.timer mmdvmhost.service
+sudo systemctl status mmdvmhost.service --no-pager
+```
+
+To roll back, follow the rollback steps below using the backup you want to restore.
+
+---
+
+## Linking Two Repeaters Directly (No Reflector)
+
+Two Pi-Star repeaters can send P25 straight to each other when each Pi can reach the other on UDP port 42010, for example over AREDN. The two gateways must use different callsigns.
+
+On **each** Pi, pick a talkgroup that is not already listed, and add the *other* Pi's address for it. This example uses TG 1, the usual default talkgroup in P25 radios:
+
+```bash
+rpi-rw
+grep -E '^1[[:space:]]' /usr/local/etc/P25Hosts.txt /usr/local/etc/P25HostsLocal.txt    # should print nothing
+echo "1    OTHER_PI_ADDRESS    42010" | sudo tee -a /usr/local/etc/P25HostsLocal.txt
+sudo cp -p /etc/p25gateway /etc/p25gateway.bak
+sudo sed -i 's/^Static=.*/Static=1/' /etc/p25gateway
+sudo sed -i 's/^ReloadTime=.*/ReloadTime=0/' /etc/p25gateway
+sudo systemctl restart p25gateway
+grep -E '^(Static|ReloadTime)=' /etc/p25gateway
+rpi-ro
+```
+
+**Why `ReloadTime=0`:** with the periodic host list reload on, the link was seen to stop passing traffic just after a reload, until the gateway was restarted. Turning it off avoids the reload. The catch is that the host list is then only re-read when the gateway restarts.
+
+Radios should transmit on the linked talkgroup. With the gateway's hang times at 0, keying another talkgroup moves the gateway there until the linked talkgroup is keyed again.
 
 ---
 
